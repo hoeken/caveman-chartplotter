@@ -167,6 +167,35 @@ describe("http-routes register()", () => {
       assert.doesNotThrow(() => router.handlers.get["/ui-config"]({}, res));
       assert.equal(res.statusCode, 200);
     });
+
+    test("carries the boat-wide chart selection, off by default", () => {
+      wire();
+      const res = fakeRes();
+      router.handlers.get["/ui-config"]({}, res);
+      assert.deepEqual(res.body.chartSelection, {
+        singleChart: false,
+        restrictCharts: false,
+        visibleCharts: [],
+      });
+    });
+
+    test("passes the plugin's chart selection to every identity", () => {
+      plugin.configuration = {
+        singleChart: true,
+        restrictCharts: true,
+        visibleCharts: ["sat-a", "sat-b"],
+      };
+      wire();
+      for (const req of [{}, asUser("bob")]) {
+        const res = fakeRes();
+        router.handlers.get["/ui-config"](req, res);
+        assert.deepEqual(res.body.chartSelection, {
+          singleChart: true,
+          restrictCharts: true,
+          visibleCharts: ["sat-a", "sat-b"],
+        });
+      }
+    });
   });
 
   describe("POST /ui-config", () => {

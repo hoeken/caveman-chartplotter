@@ -125,7 +125,7 @@ export const uiSchemaProperties = {
     type: "boolean",
     title: "Use Large UI Controls",
     description:
-      "Draw the map control buttons (zoom, home, settings, theme, layers) at 1.5x size for easier touch targets. Turn off for the original smaller sizing.",
+      "Draw the map control buttons (zoom, home, settings, theme, layers) at 1.5x size, with taller rows in the layer list, for easier touch targets. Turn off for the original smaller sizing.",
     default: true,
   },
   courseVectorMinutes: {
@@ -143,6 +143,13 @@ export const uiSchemaProperties = {
       "While following your boat (the home button), bias the view toward the water ahead based on your speed and course, instead of centering exactly on the boat.",
     default: true,
   },
+  activeChart: {
+    type: "string",
+    title: "Active Chart",
+    description:
+      "The chart shown when the boat-wide \"Only One Chart at a Time\" mode is on, by chart identifier. Saved as the user picks a chart in the map's layer control, not from the settings dialog. Empty (or a chart not in view) falls back to the first chart listed.",
+    default: "",
+  },
   charts: {
     type: "object",
     title: "Chart Overlay Visibility",
@@ -153,13 +160,77 @@ export const uiSchemaProperties = {
   },
 };
 
-export function buildSchema(app) {
+// The chart list for the plugin config form: one checkbox per chart in the
+// cached catalog (see ChartCatalog), plus any chart still ticked in the saved
+// options that the catalog no longer has (provider not started yet, chart
+// removed) — the form's validation would otherwise refuse to save it.
+function visibleChartsProperty(catalog = [], saved = []) {
+  const options = catalog.map(({ id, name }) => ({
+    const: id,
+    title: name === id ? id : `${name} (${id})`,
+  }));
+  const known = new Set(catalog.map(({ id }) => id));
+  for (const id of saved) {
+    if (typeof id === "string" && id && !known.has(id))
+      options.push({ const: id, title: `${id} (not found)` });
+  }
+
+  const prop = {
+    type: "array",
+    title: "Charts to Show",
+    description:
+      "With \"Restrict Chart List\" on, only the charts ticked here are offered in the web app. Lists the raster charts your charts plugin currently serves; reopen this page to see charts added since.",
+    uniqueItems: true,
+    default: [],
+    items: { type: "string" },
+  };
+  if (options.length)
+    prop.items.oneOf = options;
+  else
+    prop.description +=
+      " No charts found — check that a charts plugin is running, then reopen this page.";
+  return prop;
+}
+
+// Boat-wide chart selection, stored in the plugin config (see charts.js for
+// why it isn't a per-user preference). Both switches default off, which is
+// the unchanged behavior: every chart listed, any number shown together.
+function chartSelectionProperties(catalog, config = {}) {
+  return {
+    singleChart: {
+      type: "boolean",
+      title: "Only One Chart at a Time",
+      description:
+        "The chart entries in the map's layer control become radio buttons: picking a chart hides the one shown before. Useful for switching between charts that cover the same area, such as several satellite images.",
+      default: false,
+    },
+    restrictCharts: {
+      type: "boolean",
+      title: "Restrict Chart List",
+      description:
+        "Offer only the charts ticked under \"Charts to Show\" in the web app. Other charts are neither listed nor loaded.",
+      default: false,
+    },
+    visibleCharts: visibleChartsProperty(
+      catalog,
+      Array.isArray(config.visibleCharts) ? config.visibleCharts : [],
+    ),
+  };
+}
+
+// Render the chart list as checkboxes rather than a multi-select box.
+export const uiSchema = {
+  visibleCharts: { "ui:widget": "checkboxes" },
+};
+
+export function buildSchema(app, catalog = [], config = {}) {
   const schemaData = {
     title: "Caveman Chartplotter",
     type: "object",
     description:
-      "Display preferences (basemap, tracks, routes, course vector, …) are per-user and set from the web app's settings dialog, not here.",
+      "Display preferences (basemap, tracks, routes, course vector, …) are per-user and set from the web app's settings dialog, not here. The chart selection below applies to every screen aboard.",
     properties: {
+      ...chartSelectionProperties(catalog, config),
       pathChecks: {
         title: "Path Checks",
         type: "object",

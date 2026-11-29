@@ -109,3 +109,28 @@ export function loadChartLayers(signalK) {
       return [];
     });
 }
+
+// Boat-wide chart selection from the plugin config (riding along on
+// /ui-config as `chartSelection`). With restrictCharts on, only the charts
+// ticked under visibleCharts are loaded and listed at all.
+export function isChartOffered(id, selection) {
+  if (!selection || selection.restrictCharts !== true)
+    return true;
+  return Array.isArray(selection.visibleCharts) && selection.visibleCharts.includes(id);
+}
+
+// "Only one chart at a time" mode: which of the charts listed for the current
+// view should be the one on the map. The user's pick wins whenever it's in
+// view; otherwise the chart already showing stays (so panning doesn't flip
+// between equivalents); otherwise the first listed by name. Null when nothing
+// is listed. `listed` holds { id, name } entries (any extra fields ride along).
+export function pickSingleChart(listed, preferredId, currentId) {
+  if (!Array.isArray(listed) || listed.length === 0)
+    return null;
+  const byId = (id) => (id ? listed.find((c) => c.id === id) : undefined);
+  return (
+    byId(preferredId) ||
+    byId(currentId) ||
+    [...listed].sort((a, b) => a.name.localeCompare(b.name))[0]
+  );
+}

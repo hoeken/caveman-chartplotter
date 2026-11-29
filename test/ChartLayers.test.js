@@ -1,6 +1,11 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { chartToLayerSpec, CHART_PANE } from "../ui/js/ChartLayers.js";
+import {
+  chartToLayerSpec,
+  CHART_PANE,
+  isChartOffered,
+  pickSingleChart,
+} from "../ui/js/ChartLayers.js";
 
 // The v2 charts catalog entry the plugin's TODO/issue #21 is modeled on: a
 // SAS.Planet export served through @signalk/charts-plugin.
@@ -123,5 +128,43 @@ describe("chartToLayerSpec", () => {
       assert.equal(chartToLayerSpec(undefined), null);
       assert.equal(chartToLayerSpec("nope"), null);
     });
+  });
+});
+
+describe("isChartOffered", () => {
+  test("offers every chart when the list isn't restricted", () => {
+    assert.equal(isChartOffered("any", undefined), true);
+    assert.equal(isChartOffered("any", { restrictCharts: false, visibleCharts: [] }), true);
+  });
+
+  test("offers only the ticked charts when restricted", () => {
+    const selection = { restrictCharts: true, visibleCharts: ["sat-a"] };
+    assert.equal(isChartOffered("sat-a", selection), true);
+    assert.equal(isChartOffered("weather", selection), false);
+    assert.equal(isChartOffered("sat-a", { restrictCharts: true }), false);
+  });
+});
+
+describe("pickSingleChart", () => {
+  const A = { id: "a", name: "Alpha" };
+  const B = { id: "b", name: "Bravo" };
+  const C = { id: "c", name: "Charlie" };
+
+  test("prefers the user's pick when it's in view", () => {
+    assert.equal(pickSingleChart([C, B, A], "b", "c"), B);
+  });
+
+  test("keeps the chart already showing when the pick is out of view", () => {
+    assert.equal(pickSingleChart([C, A], "b", "c"), C);
+  });
+
+  test("falls back to the first chart by name", () => {
+    assert.equal(pickSingleChart([C, B, A], "", undefined), A);
+    assert.equal(pickSingleChart([C, B], "gone", "gone-too"), B);
+  });
+
+  test("returns null when nothing is listed", () => {
+    assert.equal(pickSingleChart([], "a", "a"), null);
+    assert.equal(pickSingleChart(undefined, "a"), null);
   });
 });
