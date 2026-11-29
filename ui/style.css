@@ -840,6 +840,29 @@ html.largeControls .leaflet-touch .leaflet-control-layers-toggle {
   background-repeat: no-repeat !important;
 }
 
+/* Large-controls mode, expanded layer list: taller rows with larger text and
+   inputs, so a finger on the MFD hits the chart it meant rather than its
+   neighbor. The whole label is the tap target (Leaflet wraps input and name
+   in it), so the padding counts toward the target, not just the input. */
+html.largeControls .leaflet-control-layers label {
+  font-size: 18px;
+  line-height: 24px;
+  padding: 8px 0;
+}
+
+html.largeControls .leaflet-control-layers-selector {
+  width: 22px;
+  height: 22px;
+  margin: 0 6px 0 0;
+  top: 0;
+  vertical-align: middle;
+}
+
+html.largeControls .leaflet-control-layers-section {
+  font-size: 16px;
+  margin-top: 8px;
+}
+
 /* "Base Layer" / "Charts" / "Routes" section headers inside the expanded
    layer control (added by hud/LayersControl.js). Bold text with a rule
    filling the rest of the row, vertically centered on the text via flex;

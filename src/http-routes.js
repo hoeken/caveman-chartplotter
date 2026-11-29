@@ -18,6 +18,7 @@ import fs from "fs";
 import path from "path";
 import { PluginError, ValidationError } from "./errors.js";
 import { coerceUiConfig } from "./schema.js";
+import { chartSelectionFrom } from "./charts.js";
 
 const require = createRequire(import.meta.url);
 const openapi = require("./openApi.json");
@@ -186,11 +187,14 @@ export function register(app, plugin, router) {
     // ride-alongs, not stored preference keys; coerceUiConfig ignores unknown
     // keys, so a client echoing them back on POST is harmless.
     // - version saves a /plugins/<id> round trip for the settings footer.
+    // - chartSelection carries the boat-wide chart options from the plugin
+    //   config (see charts.js), the same for every identity.
     const store = plugin.uiConfigStore;
     res.json({
       ...store.resolve(store.identityFor(req)),
       hasCustomIcon: iconPath(app) !== null,
       version: packageJson.version,
+      chartSelection: chartSelectionFrom(plugin.configuration || {}),
     });
   });
 

@@ -4,6 +4,7 @@ import {
   pickUiConfig,
   coerceUiConfig,
   buildSchema,
+  uiSchema,
   defaultUiConfig,
   uiSchemaProperties,
   UI_CONFIG_KEYS,
@@ -23,8 +24,14 @@ describe("UI preference schema split", () => {
     const props = buildSchema(APP).properties;
     for (const key of UI_CONFIG_KEYS)
       assert.equal(key in props, false, `${key} should be out of the plugin schema`);
-    // ...leaving only the read-only path checks.
-    assert.deepEqual(Object.keys(props), ["pathChecks"]);
+    // ...leaving only the boat-wide chart selection and the read-only path
+    // checks.
+    assert.deepEqual(Object.keys(props), [
+      "singleChart",
+      "restrictCharts",
+      "visibleCharts",
+      "pathChecks",
+    ]);
   });
 
   test("defaultUiConfig() yields a fresh copy of every default", () => {
@@ -124,5 +131,51 @@ describe("coerceUiConfig()", () => {
     for (const charts of ["yes", 42, null, ["chart-a"]]) {
       assert.throws(() => coerceUiConfig({ charts }), ValidationError);
     }
+  });
+});
+
+describe("boat-wide chart selection schema", () => {
+  const CATALOG = [
+    { id: "sat-a", name: "Sat A" },
+    { id: "sat-b", name: "sat-b" },
+  ];
+
+  test("both switches default off (unchanged behavior)", () => {
+    const props = buildSchema(APP, CATALOG).properties;
+    assert.equal(props.singleChart.type, "boolean");
+    assert.equal(props.singleChart.default, false);
+    assert.equal(props.restrictCharts.type, "boolean");
+    assert.equal(props.restrictCharts.default, false);
+  });
+
+  test("offers one checkbox option per catalog chart", () => {
+    const prop = buildSchema(APP, CATALOG).properties.visibleCharts;
+    assert.equal(prop.type, "array");
+    assert.equal(prop.uniqueItems, true);
+    assert.deepEqual(prop.default, []);
+    assert.deepEqual(prop.items.oneOf, [
+      { const: "sat-a", title: "Sat A (sat-a)" },
+      { const: "sat-b", title: "sat-b" },
+    ]);
+    assert.deepEqual(uiSchema.visibleCharts, { "ui:widget": "checkboxes" });
+  });
+
+  test("keeps a saved chart the catalog no longer has, so the form still saves", () => {
+    const prop = buildSchema(APP, CATALOG, { visibleCharts: ["sat-a", "gone"] })
+      .properties.visibleCharts;
+    assert.deepEqual(prop.items.oneOf.at(-1), { const: "gone", title: "gone (not found)" });
+    assert.equal(prop.items.oneOf.length, 3);
+  });
+
+  test("an empty catalog falls back to plain strings instead of an empty oneOf", () => {
+    const prop = buildSchema(APP).properties.visibleCharts;
+    assert.deepEqual(prop.items, { type: "string" });
+    assert.match(prop.description, /No charts found/);
+  });
+
+  test("activeChart is a per-user string preference defaulting to none", () => {
+    assert.equal(defaultUiConfig().activeChart, "");
+    assert.deepEqual(coerceUiConfig({ activeChart: "sat-a" }), { activeChart: "sat-a" });
+    assert.throws(() => coerceUiConfig({ activeChart: 5 }), ValidationError);
   });
 });

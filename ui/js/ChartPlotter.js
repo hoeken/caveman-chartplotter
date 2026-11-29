@@ -10,7 +10,13 @@ import { StatusBar } from "./hud/StatusBar.js";
 import { HomeButtonControl } from "./hud/HomeButtonControl.js";
 import { StaleReloader } from "./StaleReloader.js";
 import { loadSeascapeLayer } from "./SeascapeLoader.js";
-import { loadChartLayers, CHART_PANE, CHART_PANE_Z_INDEX } from "./ChartLayers.js";
+import {
+  loadChartLayers,
+  isChartOffered,
+  pickSingleChart,
+  CHART_PANE,
+  CHART_PANE_Z_INDEX,
+} from "./ChartLayers.js";
 import { RoutesLayer } from "./RoutesLayer.js";
 import { ControlToolbar } from "./hud/ControlToolbar.js";
 import { LayersControl } from "./hud/LayersControl.js";
@@ -85,6 +91,27 @@ function negateWheelDelta(e) {
   };
 }
 
+// Browser-local backup of the single-chart pick (see activeChartId). Storage
+// can be missing or throw (private mode, blocked site data), so both helpers
+// degrade to "nothing stored".
+const ACTIVE_CHART_KEY = "caveman-chartplotter.activeChart";
+
+function readLocalActiveChart() {
+  try {
+    return window.localStorage.getItem(ACTIVE_CHART_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeLocalActiveChart(id) {
+  try {
+    window.localStorage.setItem(ACTIVE_CHART_KEY, id);
+  } catch {
+    // Not stored; the pick still applies for this page.
+  }
+}
+
 class ChartPlotter {
   constructor() {
     this.signalK = new SignalKHelper({ pluginName: "caveman-chartplotter" });
@@ -108,6 +135,15 @@ class ChartPlotter {
       // Per-chart show/hide choices keyed by chart id; no entry = enabled
       // (see isChartEnabled).
       charts: {},
+      // The chart picked in single-chart mode (see activeChartId).
+      activeChart: "",
+      // Boat-wide chart options from the plugin config, read-only here (see
+      // src/charts.js). Off = every chart listed, any number shown together.
+      chartSelection: {
+        singleChart: false,
+        restrictCharts: false,
+        visibleCharts: [],
+      },
       hasCustomIcon: false,
     };
 
@@ -139,6 +175,10 @@ class ChartPlotter {
     // programmatic changes to control-registered layers too, and those must
     // not be persisted as user choices (see onChartToggled).
     this._chartMutation = false;
+    // The chart picked on this page in single-chart mode, if any. It wins over
+    // both stored copies, so a failed storage write can't make a later pan
+    // switch back to an older pick (see activeChartId).
+    this._pickedChart = "";
     this.updateTimer = null;
     this._loginModal = null;
     // Own-boat stream context, learned from the hello frame. Used to route each
@@ -738,7 +778,7 @@ class ChartPlotter {
     this.layersControl = new LayersControl(
       this.baseMaps,
       {},
-      { position: "topleft" },
+      { position: "topleft", singleChart: this.singleChartMode() },
     ).addTo(this.map);
     // Seascape only when asked for: the MapLibre stack behind it is ~1 MB off
     // this same single-threaded server, so it must stay out of the startup
@@ -920,7 +960,14 @@ class ChartPlotter {
     loadChartLayers(this.signalK).then((charts) => {
       if (!this.map || !this.layersControl)
         return;
-      this.chartLayers = charts.map(({ id, name, layer }) => ({
+      // A restricted chart list (plugin config) drops the other charts here,
+      // before any of them is listed or pulls a tile. Each chart layer is
+      // tagged so the layer control can tell charts from other overlays.
+      const selection = this.config.chartSelection;
+      const offered = charts.filter(({ id }) => isChartOffered(id, selection));
+      for (const { layer } of offered)
+        layer._chartOverlay = true;
+      this.chartLayers = offered.map(({ id, name, layer }) => ({
         id,
         name,
         layer,
@@ -940,6 +987,59 @@ class ChartPlotter {
     return (this.config.charts || {})[chart.id] !== false;
   }
 
+  // Boat-wide "Only One Chart at a Time" switch from the plugin config.
+  singleChartMode() {
+    return this.config.chartSelection?.singleChart === true;
+  }
+
+  // The chart the user last picked in single-chart mode. Sessions that can
+  // write keep it in their ui-config (activeChart), so it follows a login
+  // across devices; the browser's own storage backs it up for sessions that
+  // can't (an MFD reaching the app without a login, say), so the pick
+  // survives a reload there too. A pick made on this page beats both.
+  activeChartId() {
+    if (this._pickedChart)
+      return this._pickedChart;
+    const local = readLocalActiveChart();
+    const saved = this.config.activeChart || "";
+    return this.state.identity.canWrite() ? saved || local : local || saved;
+  }
+
+  setActiveChart(chart) {
+    this._pickedChart = chart.id;
+    if (this.config.activeChart === chart.id && readLocalActiveChart() === chart.id)
+      return;
+    this.config.activeChart = chart.id;
+    writeLocalActiveChart(chart.id);
+    if (!this.state.identity.canWrite())
+      return;
+    this.signalK.saveConfig({ activeChart: chart.id }).catch((error) => {
+      console.error("Failed to save the active chart", error);
+    });
+  }
+
+  // Single-chart mode: of the charts listed for this view, put exactly one on
+  // the map (see pickSingleChart) and take every other one off. Runs inside
+  // updateChartLayers' _chartMutation guard, so none of it is saved as a
+  // user choice. Returns whether anything changed.
+  applySingleChart() {
+    const listed = this.chartLayers.filter((c) => c.listed);
+    const current = listed.find((c) => this.map.hasLayer(c.layer));
+    const chosen = pickSingleChart(listed, this.activeChartId(), current?.id);
+    let changed = false;
+    for (const chart of listed) {
+      const on = chart === chosen;
+      if (on === this.map.hasLayer(chart.layer))
+        continue;
+      if (on)
+        chart.layer.addTo(this.map);
+      else
+        this.map.removeLayer(chart.layer);
+      changed = true;
+    }
+    return changed;
+  }
+
   // Re-derive which cached local charts belong in the layer control for the
   // current view. A chart is listed (and enabled by default) only while the
   // map is zoomed in far enough to render its tiles — below a chart's native
@@ -957,6 +1057,7 @@ class ChartPlotter {
       return;
     const zoom = this.map.getZoom();
     const view = this.map.getBounds();
+    const single = this.singleChartMode();
     let changed = false;
     this._chartMutation = true;
     try {
@@ -970,8 +1071,9 @@ class ChartPlotter {
           // Add to the map before the control so the control renders the
           // overlay's checkbox already ticked (it reads map.hasLayer at
           // build) — unless the user switched this chart off, in which case
-          // it's listed unticked.
-          if (this.isChartEnabled(chart))
+          // it's listed unticked. In single-chart mode applySingleChart
+          // decides after the loop which one chart goes on the map.
+          if (!single && this.isChartEnabled(chart))
             chart.layer.addTo(this.map);
           this.layersControl.addOverlay(chart.layer, chart.name);
         } else {
@@ -981,6 +1083,8 @@ class ChartPlotter {
         chart.listed = show;
         changed = true;
       }
+      if (single && this.applySingleChart())
+        changed = true;
     } finally {
       this._chartMutation = false;
     }
@@ -1038,7 +1142,17 @@ class ChartPlotter {
     if (this._chartMutation)
       return;
     const chart = this.chartLayers.find((c) => c.layer === layer);
-    if (!chart || this.isChartEnabled(chart) === enabled)
+    if (!chart)
+      return;
+    // Single-chart mode: the radio click that picks a chart also takes the
+    // previous one off (that removal is no choice of its own), and the pick
+    // goes to activeChart rather than the per-chart show/hide map.
+    if (this.singleChartMode()) {
+      if (enabled)
+        this.setActiveChart(chart);
+      return;
+    }
+    if (this.isChartEnabled(chart) === enabled)
       return;
     this.config.charts = { ...this.config.charts, [chart.id]: enabled };
     if (!this.state.identity.canWrite())

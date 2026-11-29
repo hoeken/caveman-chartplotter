@@ -14,7 +14,8 @@
  */
 
 import semver from "semver";
-import { buildSchema } from "./schema.js";
+import { buildSchema, uiSchema } from "./schema.js";
+import { ChartCatalog } from "./charts.js";
 import { UiConfigStore } from "./ui-config.js";
 import { register as registerHttpRoutes } from "./http-routes.js";
 
@@ -35,6 +36,7 @@ export default function (app) {
 
   plugin.configuration = undefined;
   plugin.uiConfigStore = new UiConfigStore(app);
+  plugin.chartCatalog = new ChartCatalog(app);
 
   plugin.start = function (props) {
     // Bail out before touching anything else, so an unsupported server gets
@@ -56,6 +58,8 @@ export default function (app) {
       app.debug("migrated legacy UI preferences to per-identity storage");
       plugin.savePluginOptions();
     }
+    // Warm the chart list for the config form (see ChartCatalog.warmUp).
+    plugin.chartCatalog.warmUp();
     app.setPluginStatus("Started");
   };
 
@@ -67,12 +71,21 @@ export default function (app) {
     if (!plugin.started)
       return;
 
+    plugin.chartCatalog.stop();
     app.setPluginStatus("Stopped");
     plugin.started = false;
   };
 
+  // The config form shows the last cached chart catalog; each request also
+  // refreshes it in the background, so charts added since show up the next
+  // time the form is opened.
   plugin.schema = function () {
-    return buildSchema(app);
+    plugin.chartCatalog.refresh();
+    return buildSchema(app, plugin.chartCatalog.entries, plugin.configuration || {});
+  };
+
+  plugin.uiSchema = function () {
+    return uiSchema;
   };
 
   plugin.registerWithRouter = function (router) {

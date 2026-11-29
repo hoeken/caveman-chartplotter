@@ -1,4 +1,4 @@
-// The map's layer control: L.Control.Layers plus two behaviors.
+// The map's layer control: L.Control.Layers plus three behaviors.
 //
 // One: the list is split into three labeled sections — "Base Layer" above
 // the base-map radios, "Charts + Overlays" above the chart overlays (plus
@@ -13,6 +13,9 @@
 // can't be left to insertion order: charts and routes are both added/removed
 // dynamically as the view moves, so whichever scrolled into view last would
 // otherwise land at the end of the list.
+//
+// Three: with the boat-wide "Only One Chart at a Time" option, the chart
+// entries become radio buttons (see _makeRadio).
 //
 // Leaflet rebuilds the whole list on every add/remove (_update), so we
 // post-process each rebuild: partition the labels into charts and routes,
@@ -40,6 +43,8 @@ export const LayersControl = L.Control.Layers.extend({
       const input = label.querySelector("input");
       const entry =
         input && input.layerId != null ? this._getLayer(input.layerId) : null;
+      if (this.options.singleChart && entry?.layer?._chartOverlay)
+        this._makeRadio(input, entry.layer);
       (entry?.layer?._routeOverlay ? routes : others).push(label);
     }
 
@@ -59,6 +64,19 @@ export const LayersControl = L.Control.Layers.extend({
       list.appendChild(this._makeHeader("Routes"));
     for (const label of routes)
       list.appendChild(label);
+  },
+
+  // "Only One Chart at a Time" (plugin config): turn a chart's checkbox into
+  // a radio button sharing one group with the other charts. Leaflet's
+  // _onInputClick reads every input's checked state, so picking a chart
+  // unchecks the previous one and Leaflet takes that layer off the map; a
+  // click on the chart already picked changes nothing. Seascape and the routes
+  // aren't tagged _chartOverlay and keep their checkboxes.
+  _makeRadio: function (input, layer) {
+    input.type = "radio";
+    input.name = `leaflet-chart-layers_${L.Util.stamp(this)}`;
+    input.className = "leaflet-control-layers-selector";
+    input.checked = Boolean(this._map && this._map.hasLayer(layer));
   },
 
   _labelBaseLayers: function () {
