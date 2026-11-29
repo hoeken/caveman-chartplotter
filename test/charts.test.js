@@ -128,14 +128,24 @@ describe("ChartCatalog.warmUp", () => {
 
   test("retries an empty catalog until charts arrive", async () => {
     let calls = 0;
+    let thirdCall;
+    const reachedThird = new Promise((resolve) => (thirdCall = resolve));
     const catalog = new ChartCatalog({
       debug: () => {},
       resourcesApi: {
-        listResources: async () => (++calls < 3 ? {} : { a: raster2("a") }),
+        listResources: async () => {
+          if (++calls < 3)
+            return {};
+          thirdCall();
+          return { a: raster2("a") };
+        },
       },
     });
     catalog.warmUp([1, 1, 1, 1]);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Wait for the third attempt itself, not a fixed delay; refresh() then
+    // joins that in-flight request, so it settles once its result is cached.
+    await reachedThird;
+    await catalog.refresh();
     assert.equal(calls, 3);
     assert.deepEqual(catalog.entries, [{ id: "a", name: "a" }]);
     catalog.stop();

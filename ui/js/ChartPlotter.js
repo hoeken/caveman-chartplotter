@@ -175,6 +175,10 @@ class ChartPlotter {
     // programmatic changes to control-registered layers too, and those must
     // not be persisted as user choices (see onChartToggled).
     this._chartMutation = false;
+    // The chart picked on this page in single-chart mode, if any. It wins over
+    // both stored copies, so a failed storage write can't make a later pan
+    // switch back to an older pick (see activeChartId).
+    this._pickedChart = "";
     this.updateTimer = null;
     this._loginModal = null;
     // Own-boat stream context, learned from the hello frame. Used to route each
@@ -992,14 +996,17 @@ class ChartPlotter {
   // write keep it in their ui-config (activeChart), so it follows a login
   // across devices; the browser's own storage backs it up for sessions that
   // can't (an MFD reaching the app without a login, say), so the pick
-  // survives a reload there too.
+  // survives a reload there too. A pick made on this page beats both.
   activeChartId() {
+    if (this._pickedChart)
+      return this._pickedChart;
     const local = readLocalActiveChart();
     const saved = this.config.activeChart || "";
     return this.state.identity.canWrite() ? saved || local : local || saved;
   }
 
   setActiveChart(chart) {
+    this._pickedChart = chart.id;
     if (this.config.activeChart === chart.id && readLocalActiveChart() === chart.id)
       return;
     this.config.activeChart = chart.id;
